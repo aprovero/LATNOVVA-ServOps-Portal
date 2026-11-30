@@ -1,4 +1,5 @@
 import { useStore } from '../../store/useStore';
+import { isStaffRole } from '../../lib/roleAuth';
 import { Activity, Users, AlertCircle, FileText } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 
@@ -6,8 +7,8 @@ export function KPIRow() {
     const { projects, personnel, userRole } = useStore();
     const navigate = useNavigate();
 
-    // Only Managers and Supervisors see global KPIs
-    if (userRole === 'Customer' || userRole === 'Tech') return null;
+    // Only internal non-Tech staff see global KPIs
+    if (!isStaffRole(userRole) || userRole === 'Tech') return null;
 
     const activeProjectsList = projects.filter(p => p.status === 'Active');
     const activeProjects = activeProjectsList.length;

@@ -956,7 +956,7 @@ abiertas sin cerrar y que la columna 'NOMBRE' contenga informacion en cada fila.
                     new_email: editDraft.email || null,
                     new_password: editDraft.password || null,
                     new_role: editDraft.appRole || 'Tech',
-                    new_client_id: editDraft.appRole === 'Customer' ? (editDraft.clientId || null) : null,
+                    new_client_id: null,
                     new_name: editDraft.name || null,
                     new_subsidiary: editDraft.subsidiary || null,
                 } as any);

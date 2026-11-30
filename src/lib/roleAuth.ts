@@ -6,7 +6,7 @@
  * NEVER defaults missing or malformed roles to 'Tech'.
  */
 
-export const ALLOWED_ROLES = ['Manager', 'HR', 'Supervisor', 'Office', 'Tech', 'Customer'] as const;
+export const ALLOWED_ROLES = ['Manager', 'HR', 'Supervisor', 'Office', 'Tech'] as const;
 export type AuthorizedRole = (typeof ALLOWED_ROLES)[number];
 
 export const STAFF_ROLES: ReadonlySet<AuthorizedRole> = new Set([
@@ -65,21 +65,48 @@ export function canAccessOps(raw: unknown): boolean {
 }
 
 /**
- * Tenant-scoped project access check (P1-4):
- * - Null/unknown role: DENY
- * - Customer: ALLOW only if both customerClientId and projectClientId are non-empty and match
- * - Internal staff: ALLOW
+ * Project access check (V6-PEND-032 — internal-only five-role architecture):
+ * - Null/unknown/retired Customer role: DENY
+ * - Active internal staff (Manager, HR, Supervisor, Office, Tech): ALLOW
  */
 export function canAccessProject(
   rawRole: unknown,
-  customerClientId: string | null | undefined,
-  projectClientId: string | null | undefined
+  _customerClientId?: string | null,
+  _projectClientId?: string | null
+): boolean {
+  return isStaffRole(rawRole);
+}
+
+/** Authoritative active personnel status string (V6-PEND-029). */
+export const ACTIVE_PERSONNEL_STATUS = 'Active' as const;
+
+/**
+ * Returns true when an authenticated internal employee has a mapped personnel record
+ * whose authoritative status is not strictly 'Active' (e.g. 'Inactive', 'Terminated', '', null).
+ * - Authorized Managers without a personnel mapping (personnel == null) are NOT blocked.
+ * - Retired Customer / unknown roles are denied separately by normalizeRole() / isStaffRole().
+ */
+export function isPersonnelInactive(
+  rawRole: unknown,
+  personnel: { status?: string | null } | null | undefined
 ): boolean {
   const role = normalizeRole(rawRole);
   if (!role) return false;
-  if (role === 'Customer') {
-    if (!customerClientId || !projectClientId) return false;
-    return customerClientId === projectClientId;
-  }
-  return STAFF_ROLES.has(role);
+  if (!personnel) return false;
+  const status = typeof personnel.status === 'string' ? personnel.status.trim() : '';
+  return status !== ACTIVE_PERSONNEL_STATUS;
+}
+
+/**
+ * Returns true only when the caller holds an internal staff role AND has an explicitly
+ * 'Active' personnel record eligible to acquire or renew an offline Attendance lease.
+ */
+export function canRequestOfflineLease(
+  rawRole: unknown,
+  personnel: { status?: string | null } | null | undefined
+): boolean {
+  if (!isStaffRole(rawRole)) return false;
+  if (!personnel) return false;
+  const status = typeof personnel.status === 'string' ? personnel.status.trim() : '';
+  return status === ACTIVE_PERSONNEL_STATUS;
 }

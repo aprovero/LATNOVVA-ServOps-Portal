@@ -13,6 +13,7 @@ import { Input } from '../components/ui/input';
 import { Label } from '../components/ui/label';
 import { KPIRow } from '../components/dashboard/KPIRow';
 import { getRegionName } from '../lib/locationMapper';
+import { resolveLocalAvatar } from '../lib/localAvatar';
 
 // Circular Progress Component
 const CircularProgress = ({ progress, size = 'md' }: { progress: number, size?: 'sm' | 'md' }) => {
@@ -54,10 +55,8 @@ const CircularProgress = ({ progress, size = 'md' }: { progress: number, size?: 
 
 export default function Projects() {
     const { t } = useTranslation();
-    const { projects, clients, userRole, clientId, timesheets, updateClient, addClient, addProject, activeSubsidiary, platformSettings, updatePlatformSettings, workSchedules } = useStore();
-    const [selectedClientId] = useState<string | null>(
-        userRole === 'Customer' ? clientId : null
-    );
+    const { projects, clients, userRole, timesheets, updateClient, addClient, addProject, activeSubsidiary, platformSettings, updatePlatformSettings, workSchedules } = useStore();
+    const [selectedClientId] = useState<string | null>(null);
 
     const [isAddProjectOpen, setIsAddProjectOpen] = useState(false);
     const [newProject, setNewProject] = useState<Partial<Project>>({
@@ -116,9 +115,7 @@ export default function Projects() {
     const visibleProjects = useMemo(() => {
         let filtered = projects.filter(p => (p.subsidiary || 'MX') === activeSubsidiary);
 
-        if (userRole === 'Customer') {
-            filtered = filtered.filter(p => p.clientId === clientId);
-        } else if (userRole === 'Tech') {
+        if (userRole === 'Tech') {
             const currentPersonnelId = useStore.getState().resolvePersonnelId();
             if (currentPersonnelId) {
                 filtered = filtered.filter(p => p.status === 'Active' && p.assignedPersonnel?.includes(currentPersonnelId));
@@ -131,7 +128,7 @@ export default function Projects() {
 
         if (filterCustomer !== 'All') {
             filtered = filtered.filter(p => p.clientId === filterCustomer);
-        } else if (selectedClientId && userRole !== 'Customer') {
+        } else if (selectedClientId) {
             filtered = filtered.filter(p => p.clientId === selectedClientId);
         }
 
@@ -170,7 +167,7 @@ export default function Projects() {
         }
 
         return filtered;
-    }, [projects, selectedClientId, filterCustomer, filterStatus, userRole, clientId, searchName, sortBy, timesheets]);
+    }, [projects, selectedClientId, filterCustomer, filterStatus, userRole, activeSubsidiary, searchName, sortBy, timesheets]);
 
     useEffect(() => {
         if (document.querySelector('.project-card')) {
@@ -196,41 +193,16 @@ export default function Projects() {
             <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
                 <div>
                     <h1 className="text-3xl font-bold text-accent-greyDark flex items-center gap-3">
-                        {userRole === 'Customer' ? (
-                            <div className="flex items-center gap-4">
-                                {(() => {
-                                    const client = clients.find(c => c.id === clientId);
-                                    return (
-                                        <>
-                                            {client?.logo ? (
-                                                <div className="w-12 h-12 rounded-xl border border-gray-100 bg-white p-1.5 shadow-sm overflow-hidden flex items-center justify-center">
-                                                    <img src={client.logo} alt="" className="w-full h-full object-contain" />
-                                                </div>
-                                            ) : (
-                                                <div className="w-12 h-12 rounded-xl bg-brand-teal/10 flex items-center justify-center text-brand-teal">
-                                                    <Building2 size={24} />
-                                                </div>
-                                            )}
-                                            <div className="flex flex-col">
-                                                <span>{client?.name || t('projects.customer_portal', 'Customer Portal')}</span>
-                                                <span className="text-xs font-bold text-brand-teal uppercase tracking-widest mt-0.5">{t('projects.customer_portal', 'Service Portal')}</span>
-                                            </div>
-                                        </>
-                                    );
-                                })()}
-                            </div>
-                        ) : t('projects.global_ops', 'Global Operations')}
+                        {t('projects.global_ops', 'Global Operations')}
                     </h1>
-                    {userRole !== 'Customer' && <p className="text-gray-500 mt-1">{t('projects.subtitle', 'Real-time tracking and operational intelligence.')}</p>}
+                    <p className="text-gray-500 mt-1">{t('projects.subtitle', 'Real-time tracking and operational intelligence.')}</p>
                 </div>
                 <div className="flex items-center gap-3">
-                    {userRole !== 'Customer' && (
-                        <Link to="/live-map">
-                            <Button variant="outline" className="border-gray-200 text-gray-700 hover:bg-gray-50 gap-2 font-bold shadow-soft h-11 px-6 rounded-xl">
-                                <Map size={18} /> <span className="hidden sm:inline">{t('nav.live_map')}</span>
-                            </Button>
-                        </Link>
-                    )}
+                    <Link to="/live-map">
+                        <Button variant="outline" className="border-gray-200 text-gray-700 hover:bg-gray-50 gap-2 font-bold shadow-soft h-11 px-6 rounded-xl">
+                            <Map size={18} /> <span className="hidden sm:inline">{t('nav.live_map')}</span>
+                        </Button>
+                    </Link>
                     {userRole && ['Manager', 'Supervisor', 'HR'].includes(userRole) && (
                         <Button onClick={() => setIsAddProjectOpen(true)} className="bg-brand-teal hover:bg-brand-teal/90 text-white gap-2 font-bold shadow-soft h-11 px-6 rounded-xl">
                             <Plus size={18} /> {t('projects.new_project')}
@@ -880,7 +852,7 @@ export default function Projects() {
                                 const clientObj: Client = {
                                     id,
                                     name: trimmed,
-                                    logo: newClientLogo || `https://ui-avatars.com/api/?name=${encodeURIComponent(trimmed)}&background=random&color=fff`
+                                    logo: resolveLocalAvatar(newClientLogo, trimmed)
                                 };
                                 await addClient(clientObj);
                                 setNewProject(prev => ({ ...prev, clientId: id }));

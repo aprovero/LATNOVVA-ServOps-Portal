@@ -234,12 +234,14 @@ describe('P1-1 & P1-2: Face Threshold Authoritative Config & SSD/Tiny Fallback',
   });
 });
 
-// ── P1-4: Customer Tenant Isolation ─────────────────────────────────────────
-describe('P1-4: Customer Tenant Isolation', () => {
-  it('allows Customer only on own clientId projects (fails closed on null or mismatched clientId)', () => {
-    assert.equal(canAccessProject('Customer', 'client-A', 'client-A'), true);
+// ── P1-4 / V6-PEND-032: Customer Access Permanently Retired (Five-Role Internal Only) ──
+describe('P1-4 / V6-PEND-032: Retired Customer Denied Project Access', () => {
+  it('permanently denies Customer access even when clientId matches (five-role internal architecture)', () => {
+    assert.equal(canAccessProject('Customer', 'client-A', 'client-A'), false);
     assert.equal(canAccessProject('Customer', 'client-A', 'client-B'), false);
     assert.equal(canAccessProject('Customer', null, 'client-A'), false);
+    assert.equal(canAccessProject('Manager', null, 'client-A'), true);
+    assert.equal(canAccessProject('Tech', null, 'client-A'), true);
   });
 });
 

@@ -140,13 +140,25 @@ export default defineConfig(({ mode }) => {
         clientsClaim: true,
         // Allow caching up to 5 MB for the core JS/CSS app bundles
         maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
-        // Pre-cache only essential app shell files (HTML, JS, CSS, icons, fonts)
-        // General images, logos, brochures and heavy media are cached on-demand via runtimeCaching
+        // Pre-cache only essential operational app shell files (HTML, core JS/CSS, icons)
+        // Commercial portal chunks, brochure assets, and heavy admin-only chunks are excluded
+        // from mandatory operational precaching (V6-PEND-031 / PASS 15J-P6C).
         globPatterns: [
           '**/*.{js,css,html,ico}',
           'pwa-*.png',
           'apple-touch-icon.png',
           '*-logo.png'
+        ],
+        globIgnores: [
+          '**/CommercialPortal-*.js',
+          '**/CommercialPortal-*.css',
+          '**/LatnovvaESPBrochure-*.js',
+          '**/GuestMapTab-*.js',
+          '**/guestProjects-*.js',
+          '**/guestProjects-*.css',
+          '**/latnovva-esp/**',
+          '**/Nomina-*.js',
+          '**/face-vendor-*.js',
         ],
         // Clean stale caches on each service worker update
         cleanupOutdatedCaches: true,
@@ -155,8 +167,16 @@ export default defineConfig(({ mode }) => {
         navigateFallbackDenylist: [/^\/api\//, /^\/models\//],
         runtimeCaching: [
           {
-            // Images, logos, and brochure assets — on-demand CacheFirst
-            urlPattern: /\.(?:png|jpg|jpeg|svg|webp)$/i,
+            // Security Hardening (PASS 15J-P6C): NEVER cache Supabase Auth, REST API,
+            // Edge Functions, or private Storage signed URLs in Service Worker caches.
+            urlPattern: /^https:\/\/[a-z0-9-]+\.supabase\.co\/(?:rest|auth|storage|functions)\/v1\/.*/i,
+            handler: 'NetworkOnly',
+          },
+          {
+            // Same-origin static images, logos, and brochure assets — on-demand CacheFirst
+            // Restricted strictly to sameOrigin so cross-origin signed media URLs are never cached.
+            urlPattern: ({ url, sameOrigin }) =>
+              sameOrigin && /\.(?:png|jpg|jpeg|svg|webp)$/i.test(url.pathname),
             handler: 'CacheFirst',
             options: {
               cacheName: 'images-cache',
@@ -165,6 +185,20 @@ export default defineConfig(({ mode }) => {
                 maxAgeSeconds: 60 * 60 * 24 * 30, // 30 days
               },
               cacheableResponse: { statuses: [0, 200] },
+            },
+          },
+          {
+            // Lazy-loaded JS chunks (e.g. face-vendor for authenticated offline Attendance) — CacheFirst
+            urlPattern: ({ url, sameOrigin }) =>
+              sameOrigin && /^\/assets\/face-vendor-.*\.js$/i.test(url.pathname),
+            handler: 'CacheFirst',
+            options: {
+              cacheName: 'face-vendor-cache',
+              expiration: {
+                maxEntries: 4,
+                maxAgeSeconds: 60 * 60 * 24 * 365,
+              },
+              cacheableResponse: { statuses: [200] },
             },
           },
           {
@@ -230,7 +264,22 @@ export default defineConfig(({ mode }) => {
     },
   },
   build: {
-    chunkSizeWarningLimit: 3000
+    chunkSizeWarningLimit: 3000,
+    rollupOptions: {
+      output: {
+        manualChunks(id) {
+          if (id.includes('@vladmandic/face-api') || id.includes('@tensorflow')) {
+            return 'face-vendor';
+          }
+          if (id.includes('node_modules/leaflet') || id.includes('node_modules/react-leaflet')) {
+            return 'map-vendor';
+          }
+          if (id.includes('node_modules/recharts') || id.includes('node_modules/d3-')) {
+            return 'charts-vendor';
+          }
+        },
+      },
+    },
   }
   };
 });

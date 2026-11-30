@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next';
 import { parseCoordinates } from '../utils/datetime.utils';
 import { useStore, Client } from '../store/useStore';
 import { canAccessProject } from '../lib/roleAuth';
+import { generateLocalAvatar, resolveLocalAvatar } from '../lib/localAvatar';
 import {
     MapPin, ArrowLeft, Edit2, Check, X, Users, Clock,
     Search, AlertCircle, Plus, ExternalLink, Network, CheckCircle2, Map, Target, AlertTriangle
@@ -74,25 +75,21 @@ export default function ProjectDetail() {
     const [manageScopesProject, setManageScopesProject] = useState<any>(null);
 
     const canEdit = userRole === 'Manager' || userRole === 'Supervisor' || userRole === 'HR';
-    const isCustomer = userRole === 'Customer';
-    const clientId = useStore(s => s.clientId);
-    const hasTenantAccess = project ? canAccessProject(userRole, clientId, project.clientId) : false;
+    const hasTenantAccess = project ? canAccessProject(userRole) : false;
     const canEditPersonnel = canEdit && project?.status !== 'Completed';
 
     const assignedToThis = useMemo(() => {
-        if (isCustomer) return [];
         const ids = project?.assignedPersonnel || [];
         return ids.filter(id => personnel.some(p => p.id === id));
-    }, [isCustomer, project?.assignedPersonnel, personnel]);
+    }, [project?.assignedPersonnel, personnel]);
 
     const availablePersonnel = useMemo(() => {
-        if (isCustomer) return [];
         return personnel.filter(p => {
             const matchesSearch = p.name.toLowerCase().includes(personnelSearch.toLowerCase()) ||
                 p.position.toLowerCase().includes(personnelSearch.toLowerCase());
             return matchesSearch;
         });
-    }, [isCustomer, personnel, personnelSearch]);
+    }, [personnel, personnelSearch]);
 
     const openEdit = () => {
         if (!project) return;
@@ -881,11 +878,11 @@ export default function ProjectDetail() {
                         {newClientName && (
                             <div className="flex items-center gap-3 p-3 bg-gray-50 rounded-xl border border-gray-100">
                                 <img
-                                    src={newClientLogo || `https://ui-avatars.com/api/?name=${encodeURIComponent(newClientName)}&background=random&color=fff`}
+                                    src={resolveLocalAvatar(newClientLogo, newClientName)}
                                     alt="Preview"
                                     className="w-10 h-10 rounded-lg object-contain bg-white border border-gray-200"
                                     onError={(e) => {
-                                        (e.target as HTMLImageElement).src = `https://ui-avatars.com/api/?name=${encodeURIComponent(newClientName)}&background=random&color=fff`;
+                                        (e.target as HTMLImageElement).src = generateLocalAvatar(newClientName);
                                     }}
                                 />
                                 <div className="text-xs">
@@ -910,7 +907,7 @@ export default function ProjectDetail() {
                                 const clientObj: Client = {
                                     id,
                                     name: trimmed,
-                                    logo: newClientLogo || `https://ui-avatars.com/api/?name=${encodeURIComponent(trimmed)}&background=random&color=fff`
+                                    logo: resolveLocalAvatar(newClientLogo, trimmed)
                                 };
                                 await addClient(clientObj);
                                 setEditClientId(id);

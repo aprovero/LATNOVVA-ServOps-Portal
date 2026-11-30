@@ -3,7 +3,7 @@ import { supabase } from './supabase';
 import type { Session, User } from '@supabase/supabase-js';
 import type { Database } from './database.types';
 import { useStore } from '../store/useStore';
-import { normalizeRole } from './roleAuth';
+import { normalizeRole, isPersonnelInactive } from './roleAuth';
 import { clearAuthSessionStorage } from './storageMigration';
 
 type PersonnelRow = Database['public']['Tables']['personnel']['Row'];
@@ -63,22 +63,22 @@ async function fetchAccountData(userId: string): Promise<{ profile: IdentityProf
 
         profile = (profileData as IdentityProfile | null) ?? null;
         
-        // Fail-closed role assignment (P0-3): never default missing/malformed role to 'Tech'
+        // Fail-closed five-role assignment (P0-3 / V6-PEND-032):
+        // External Customer, null, missing, or unknown roles normalize to null and are denied entry.
         const normalizedRole = normalizeRole(profile?.role);
         useStore.getState().setUserRole(normalizedRole);
-        
-        if (profile?.client_id) {
-            useStore.getState().setClientId(profile.client_id);
-        } else {
-            useStore.getState().setClientId(null);
+        useStore.getState().setClientId(null);
+
+        if (!normalizedRole) {
+            return { profile, personnel: null };
         }
     } catch (err) {
         console.error('[Auth] Error fetching profile:', err);
         return { profile: null, personnel: null };
     }
 
-    // 2. If they are NOT a customer, fetch their heavy personnel data (non-fatal if missing)
-    if (profile && profile.role !== 'Customer') {
+    // 2. Fetch internal staff personnel data (non-fatal if missing, e.g., Manager without personnel row)
+    if (profile && normalizeRole(profile.role)) {
         try {
             const { data: personnelData } = await (supabase as any)
                 .from('mx_personnel')
@@ -86,6 +86,15 @@ async function fetchAccountData(userId: string): Promise<{ profile: IdentityProf
                 .eq('id', userId)
                 .single();
             personnel = (personnelData as PersonnelRow | null) ?? null;
+
+            // V6-PEND-029: If authoritative online status is no longer Active, immediately
+            // revoke ALL locally cached offline Attendance leases without deleting queued evidence.
+            if (isPersonnelInactive(profile?.role, personnel)) {
+                try {
+                    const { attendanceV2Db } = await import('./attendanceV2/db');
+                    await attendanceV2Db.revokeAllOfflineLeasesForPersonnel(userId);
+                } catch {}
+            }
         } catch (err) {
             console.warn('[Auth] Error fetching mx_personnel record (non-fatal):', err);
         }
@@ -242,34 +251,53 @@ export const useAuthStore = create<AuthState>((set, get) => {
 
                 // Set the session immediately so the user is authenticated in the UI
                 set({ session: newSession, user: newSession.user });
-                recordAppVersion(newSession.user.id, newSession.user.email);
 
-                // ── STEP 1: Fetch account data and init DB under a safety timeout race ──
-                const initPromise = (async () => {
-                    useStore.getState().setAuthData(newSession.user.id, newSession.user.email ?? '');
-                    const account = await fetchAccountData(newSession.user.id);
-                    await useStore.getState().initDb();
-                    return account;
-                })();
+                // Defer Supabase DB queries out of onAuthStateChange callback to avoid
+                // supabase-js v2 GoTrue internal lock contention on page reload/reconnect.
+                setTimeout(async () => {
+                    try {
+                        // ── STEP 1: Fetch account data and init DB under a safety timeout race ──
+                        const initPromise = (async () => {
+                            useStore.getState().setAuthData(newSession.user.id, newSession.user.email ?? '');
+                            const account = await fetchAccountData(newSession.user.id);
+                            // V6-PEND-032: Do NOT load operational resources or log app version
+                            // for retired Customer, missing profiles, or unknown roles.
+                            if (!normalizeRole(account.profile?.role)) {
+                                return account;
+                            }
+                            recordAppVersion(newSession.user.id, newSession.user.email);
+                            // V6-PEND-029: Do NOT initialize operational DB or request offline leases
+                            // when authoritative personnel status is inactive.
+                            if (isPersonnelInactive(account.profile?.role, account.personnel)) {
+                                return account;
+                            }
+                            await useStore.getState().initDb();
+                            return account;
+                        })();
 
-                const timeoutPromise = new Promise<never>((_, reject) =>
-                    setTimeout(() => reject(new Error('Initialization Timeout')), 20000)
-                );
+                        const timeoutPromise = new Promise<never>((_, reject) =>
+                            setTimeout(() => reject(new Error('Initialization Timeout')), 20000)
+                        );
 
-                const { profile, personnel } = await Promise.race([initPromise, timeoutPromise]);
+                        const { profile, personnel } = await Promise.race([initPromise, timeoutPromise]);
 
-                set({ 
-                    identity: profile, 
-                    profile: personnel, 
-                    loading: false 
-                });
+                        set({
+                            identity: profile,
+                            profile: personnel,
+                            loading: false
+                        });
 
-                // Auto-refresh push subscription in background if permission is granted
-                if (typeof window !== 'undefined' && 'Notification' in window && Notification.permission === 'granted') {
-                    import('./permissions').then(({ subscribeUserToPush }) => {
-                        subscribeUserToPush();
-                    }).catch(e => console.warn('[Auth] Failed to auto-subscribe push:', e));
-                }
+                        // Auto-refresh push subscription in background if permission is granted
+                        if (typeof window !== 'undefined' && 'Notification' in window && Notification.permission === 'granted') {
+                            import('./permissions').then(({ subscribeUserToPush }) => {
+                                subscribeUserToPush();
+                            }).catch(e => console.warn('[Auth] Failed to auto-subscribe push:', e));
+                        }
+                    } catch (err: any) {
+                        console.error('[Auth Error] Deferred auth initialization failed:', err);
+                        set({ loading: false, error: err?.message || 'Authentication failed' });
+                    }
+                }, 0);
             } catch (err: any) {
                 console.error('[Auth Error] Catastrophic failure in auth listener:', err);
                 // Hardened fallback: only clear session and redirect for actual invalid auth tokens, not transient network/timeout errors

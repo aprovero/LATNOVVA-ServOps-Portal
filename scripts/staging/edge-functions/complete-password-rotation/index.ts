@@ -143,6 +143,25 @@ serve(async (req: Request) => {
       auth: { persistSession: false },
     });
 
+    // V6-PEND-032: Enforce five-role internal-only authorization boundary (deny retired Customer / unknown roles)
+    const INTERNAL_ROLES = new Set(["Manager", "HR", "Supervisor", "Office", "Tech"]);
+    const { data: callerProfile, error: profileErr } = await adminClient
+      .from("profiles")
+      .select("role")
+      .eq("id", caller_uid)
+      .maybeSingle();
+
+    const callerRole = typeof callerProfile?.role === "string" ? callerProfile.role.trim() : "";
+    if (profileErr || !INTERNAL_ROLES.has(callerRole)) {
+      return new Response(
+        JSON.stringify({ error: "Forbidden: internal staff authorization required (external Customer access is retired)" }),
+        {
+          status: 403,
+          headers: { ...corsHeaders, "Content-Type": "application/json" },
+        }
+      );
+    }
+
     const { data: platformSettings } = await adminClient
       .from("platform_settings")
       .select("required_password_policy_version")

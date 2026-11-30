@@ -4,6 +4,7 @@ import { Home, FileText, Settings, User, Search, Bell, AlertTriangle, Clock, Map
 import { usePWAInstall } from '../../hooks/usePWAInstall';
 import { useStore, Project } from '../../store/useStore';
 import { useAuthStore } from '../../lib/authStore';
+import { resolveLocalAvatar } from '../../lib/localAvatar';
 import { isStagingEnvironment, shouldDisableExternalPortalLinks } from '../../config/environment';
 import { useTranslation } from 'react-i18next';
 import { AddScopeModal } from '../project/AddScopeModal';
@@ -172,8 +173,8 @@ export default function Layout() {
                     path: '/projects', 
                     icon: Home, 
                     roles: activeSubsidiary === 'MX'
-                        ? ['Supervisor', 'Manager', 'Customer', 'HR', 'Office']
-                        : ['Tech', 'Supervisor', 'Manager', 'Customer', 'Office', 'HR']
+                        ? ['Supervisor', 'Manager', 'HR', 'Office']
+                        : ['Tech', 'Supervisor', 'Manager', 'Office', 'HR']
                 },
             ]
         },
@@ -196,7 +197,7 @@ export default function Layout() {
         const newClient = {
             id: `CUST_${newCustomerName.toUpperCase().replace(/\s+/g, '_')}`,
             name: newCustomerName,
-            logo: newCustomerLogo || `https://ui-avatars.com/api/?name=${encodeURIComponent(newCustomerName)}&background=random&color=fff`,
+            logo: resolveLocalAvatar(newCustomerLogo, newCustomerName),
         };
         addClient(newClient);
         setIsCreateCustomerOpen(false);

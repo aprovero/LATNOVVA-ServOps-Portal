@@ -46,29 +46,21 @@ export default function Settings() {
     const [isInviteModalOpen, setIsInviteModalOpen] = useState(false);
     const [inviteEmail, setInviteEmail] = useState('');
     const [invitePassword, setInvitePassword] = useState('');
-    const [inviteRole, setInviteRole] = useState<'Tech' | 'Supervisor' | 'Manager' | 'Customer' | 'HR'>('Tech');
-    const [inviteCompany, setInviteCompany] = useState('');
+    const [inviteRole, setInviteRole] = useState<'Tech' | 'Supervisor' | 'Manager' | 'HR' | 'Office'>('Tech');
     const [userSearch, setUserSearch] = useState('');
 
     const handleInviteUser = async () => {
         const cleanEmail = inviteEmail.trim().toLowerCase();
         if (!cleanEmail) return;
-        if (inviteRole === 'Customer' && !inviteCompany) {
-            alert('Please select an assigned company for this customer.');
-            return;
-        }
 
         try {
-            // P0-5 / Item 8: Server-provisioned onboarding (zero hardcoded credentials).
-            // When no explicit password is provided, admin_create_user generates a cryptographically
-            // random password on the server (never exposed to browser) and we trigger a Supabase
-            // password-setup recovery link so the new user sets their own initial password.
+            // P0-5 / Item 8 / V6-PEND-032: Server-provisioned internal onboarding (five active internal roles only).
             const { data: newUserId, error: rpcError } = await (supabase.rpc as any)('admin_create_user', {
                 user_email: cleanEmail,
                 user_password: invitePassword.trim() || '',
                 user_role: inviteRole,
                 user_name: cleanEmail.split('@')[0],
-                user_client_id: inviteRole === 'Customer' ? inviteCompany : null,
+                user_client_id: null,
                 user_subsidiary: 'MX',
             });
 
@@ -89,12 +81,11 @@ export default function Settings() {
                 id: String(newUserId),
                 name: cleanEmail.split('@')[0],
                 email: cleanEmail,
-                position: inviteRole === 'Customer' ? 'Customer Contact' : 'Invited User',
+                position: 'Invited User',
                 employeeNumber: `EMP-${Math.floor(Math.random() * 1000)}`,
                 status: 'Active',
                 certifications: [],
                 appRole: inviteRole,
-                clientId: inviteRole === 'Customer' ? inviteCompany : undefined,
                 hasPassword: !!invitePassword.trim(),
                 subsidiary: 'MX'
             });
@@ -102,7 +93,6 @@ export default function Settings() {
             setInviteEmail('');
             setInvitePassword('');
             setInviteRole('Tech');
-            setInviteCompany('');
             alert(
                 invitePassword.trim()
                     ? 'Usuario creado correctamente.'
@@ -122,7 +112,6 @@ export default function Settings() {
     const [editPersonnelEmail, setEditPersonnelEmail] = useState('');
     const [editPersonnelPassword, setEditPersonnelPassword] = useState('');
     const [editPersonnelRole, setEditPersonnelRole] = useState('Tech');
-    const [editPersonnelCompany, setEditPersonnelCompany] = useState('');
     const [editPersonnelDbo, setEditPersonnelDbo] = useState('');
 
     const handleEditClientSubmit = () => {
@@ -288,7 +277,6 @@ export default function Settings() {
                                                         setEditPersonnelEmail(user.email || '');
                                                         setEditPersonnelPassword('');
                                                         setEditPersonnelRole(user.appRole || 'Tech');
-                                                        setEditPersonnelCompany(user.clientId || '');
                                                         setEditPersonnelDbo(user.dbo || '');
                                                     }} className="p-2 text-gray-400 hover:text-brand-teal hover:bg-brand-teal/10 rounded-lg transition-colors mr-2">
                                                         <Pencil size={16} />
@@ -808,24 +796,8 @@ export default function Settings() {
                                 <option value="Supervisor">Supervisor</option>
                                 {userRole === 'Manager' && <option value="Manager">Manager</option>}
                                 <option value="HR">HR</option>
-                                <option value="Customer">Customer</option>
                             </select>
                         </div>
-                        {inviteRole === 'Customer' && (
-                            <div className="grid gap-2">
-                                <Label>Assigned Company</Label>
-                                <select
-                                    className="w-full bg-white border border-gray-200 rounded-xl px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-brand-teal"
-                                    value={inviteCompany}
-                                    onChange={e => setInviteCompany(e.target.value)}
-                                >
-                                    <option value="" disabled>Select a company</option>
-                                    {clients.map(c => (
-                                        <option key={c.id} value={c.id}>{c.name}</option>
-                                    ))}
-                                </select>
-                            </div>
-                        )}
                     </div>
                     <DialogFooter>
                         <Button variant="outline" onClick={() => setIsInviteModalOpen(false)}>Cancel</Button>
@@ -881,24 +853,8 @@ export default function Settings() {
                                 <option value="Supervisor">Supervisor</option>
                                 {userRole === 'Manager' && <option value="Manager">Manager</option>}
                                 <option value="HR">HR</option>
-                                <option value="Customer">Customer</option>
                             </select>
                         </div>
-                        {editPersonnelRole === 'Customer' && (
-                            <div className="grid gap-2">
-                                <Label>Assigned Company</Label>
-                                <select
-                                    className="w-full bg-white border border-gray-200 rounded-xl px-3 py-2 text-sm focus:ring-1 focus:ring-brand-teal outline-none"
-                                    value={editPersonnelCompany}
-                                    onChange={e => setEditPersonnelCompany(e.target.value)}
-                                >
-                                    <option value="" disabled>Select a company</option>
-                                    {clients.map(c => (
-                                        <option key={c.id} value={c.id}>{c.name}</option>
-                                    ))}
-                                </select>
-                            </div>
-                        )}
                         <div className="grid gap-2">
                             <Label htmlFor="editUserDbo">Date of Birth (DBO)</Label>
                             <Input
@@ -919,7 +875,7 @@ export default function Settings() {
                                     new_email: editPersonnelEmail || null,
                                     new_password: editPersonnelPassword || null,
                                     new_role: editPersonnelRole,
-                                    new_client_id: editPersonnelRole === 'Customer' ? (editPersonnelCompany || null) : null,
+                                    new_client_id: null,
                                     new_name: editPersonnelName || null,
                                 } as any);
 
@@ -933,7 +889,7 @@ export default function Settings() {
                                     name: editPersonnelName,
                                     email: editPersonnelEmail,
                                     appRole: editPersonnelRole as any,
-                                    clientId: editPersonnelRole === 'Customer' ? editPersonnelCompany : undefined,
+                                    clientId: undefined,
                                     hasPassword: editPersonnelPassword ? true : (editingPersonnel.hasPassword || false),
                                     dbo: editPersonnelDbo
                                 });

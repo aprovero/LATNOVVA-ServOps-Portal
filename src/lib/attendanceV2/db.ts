@@ -292,6 +292,42 @@ export class AttendanceV2Database {
     });
   }
 
+  /**
+   * Marks all cached offline leases for a personnel_id as revoked without deleting
+   * any queued Attendance events or pending media blobs (V6-PEND-029).
+   */
+  public async revokeAllOfflineLeasesForPersonnel(personnelId: string): Promise<number> {
+    await this.init();
+    if (this.isMemoryFallback) {
+      let count = 0;
+      for (const [id, lease] of this.memoryStores.active_leases.entries()) {
+        if (lease.personnel_id === personnelId && !lease.is_revoked) {
+          this.memoryStores.active_leases.set(id, { ...lease, is_revoked: true });
+          count++;
+        }
+      }
+      return count;
+    }
+    return new Promise((resolve, reject) => {
+      const tx = this.db!.transaction(STORES.ACTIVE_LEASES, 'readwrite');
+      const store = tx.objectStore(STORES.ACTIVE_LEASES);
+      const index = store.index('by_personnel_id');
+      const req = index.getAll(personnelId);
+      let count = 0;
+      req.onsuccess = () => {
+        const leases = (req.result as CachedOfflineLease[]) || [];
+        for (const lease of leases) {
+          if (!lease.is_revoked) {
+            store.put({ ...lease, is_revoked: true });
+            count++;
+          }
+        }
+      };
+      tx.oncomplete = () => resolve(count);
+      tx.onerror = () => reject(tx.error);
+    });
+  }
+
   // --- CACHED GEOFENCES ---
   public async saveCachedGeofence(geofence: CachedProjectGeofence): Promise<void> {
     await this.init();

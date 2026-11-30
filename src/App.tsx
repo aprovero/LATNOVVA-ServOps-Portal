@@ -1,25 +1,20 @@
 import React, { Suspense, lazy, useEffect, useRef, useState } from 'react';
 import { BrowserRouter as Router, Routes, Route, Navigate } from 'react-router-dom';
-import gsap from 'gsap';
-import { ScrollTrigger } from 'gsap/ScrollTrigger';
 
 import { useStore } from './store/useStore';
 import { useAuthStore } from './lib/authStore';
 import {
     normalizeRole,
     isStaffRole,
+    isPersonnelInactive,
     canAccessSettings,
     canAccessManagerHR,
     canAccessOps,
 } from './lib/roleAuth';
 import { attemptOneShotChunkRecovery, clearChunkRecoveryMarker } from './lib/chunkRecovery';
-import Layout from './components/layout/Layout';
 import { AuthRoute } from './components/auth/AuthRoute';
 import { Login } from './pages/Login';
-import ClockIn from './pages/ClockIn';
-import Projects from './pages/Projects';
 import SplashScreen from './components/common/SplashScreen';
-import FaceLockScreen from './components/shared/FaceLockScreen';
 import VersionUpdateGate from './components/VersionUpdateGate';
 import PasswordChangeGate from './components/PasswordChangeGate';
 import StagingBanner from './components/common/StagingBanner';
@@ -43,7 +38,12 @@ function lazyWithRecovery<T extends React.ComponentType<any>>(
     });
 }
 
-// Lazy-loaded heavy routes with one-shot ChunkLoadError recovery
+// Lazy-loaded internal shell, heavy operational routes & public commercial portal
+// (V6-PEND-031: prevents pulling Face-API/TFJS/GSAP/internal shell into /login or /commercial-portal)
+const Layout = lazyWithRecovery(() => import('./components/layout/Layout'));
+const ClockIn = lazyWithRecovery(() => import('./pages/ClockIn'));
+const Projects = lazyWithRecovery(() => import('./pages/Projects'));
+const FaceLockScreen = lazyWithRecovery(() => import('./components/shared/FaceLockScreen'));
 const ProjectDetail = lazyWithRecovery(() => import('./pages/ProjectDetail'));
 const LiveMap = lazyWithRecovery(() => import('./pages/LiveMap'));
 const Settings = lazyWithRecovery(() => import('./pages/Settings'));
@@ -53,8 +53,6 @@ const Attendance = lazyWithRecovery(() => import('./pages/Attendance'));
 const SurveyResults = lazyWithRecovery(() => import('./pages/SurveyResults'));
 const Nomina = lazyWithRecovery(() => import('./pages/Nomina'));
 const CommercialPortal = lazyWithRecovery(() => import('./pages/CommercialPortal'));
-
-gsap.registerPlugin(ScrollTrigger);
 
 const RouteFallback = () => (
     <div className="flex items-center justify-center min-h-[50vh] text-slate-500 text-sm font-medium">
@@ -71,7 +69,6 @@ const UnauthorizedFallback = () => {
     if (!normalized) {
         return <Navigate to="/login" replace />;
     }
-    if (normalized === 'Customer') return <Navigate to="/projects" replace />;
     if (normalized === 'Tech') return <Navigate to="/clock-in" replace />;
     if (normalized === 'HR') return <Navigate to="/attendance" replace />;
     return <Navigate to="/projects" replace />;
@@ -124,6 +121,8 @@ const HomeRedirect = () => {
 
 function App() {
     const sessionUserId = useAuthStore(s => s.session?.user?.id ?? null);
+    const identityRole = useAuthStore(s => s.identity?.role ?? null);
+    const personnelProfile = useAuthStore(s => s.profile);
     const enableFastLogin = useStore(s => s.platformSettings.enableFastLogin);
     const prevUserIdRef = useRef<string | null>(null);
 
@@ -131,26 +130,33 @@ function App() {
         return localStorage.getItem('device_fast_login_enabled') === 'true';
     });
 
+    // Initialize Supabase Auth listener only — zero pre-auth operational DB or Face model fetches
     useEffect(() => {
-        useStore.getState().initializeGlobalTemplates();
         useAuthStore.getState().initializeAuth();
-
-        if (typeof window !== 'undefined') {
-            if ('requestIdleCallback' in window) {
-                const idleId = (window as any).requestIdleCallback(() =>
-                    import('./utils/faceId.utils').then(m => m.loadFaceModels()).catch(() => {})
-                );
-                return () => {
-                    if ('cancelIdleCallback' in window) (window as any).cancelIdleCallback(idleId);
-                };
-            }
-            const timerId = setTimeout(
-                () => import('./utils/faceId.utils').then(m => m.loadFaceModels()).catch(() => {}),
-                1500
-            );
-            return () => clearTimeout(timerId);
-        }
     }, []);
+
+    // V6-PEND-031: Gate Face-API model preloading strictly post-authentication for active internal staff.
+    // Unauthenticated /login and /commercial-portal visitors download 0 bytes of ML models.
+    useEffect(() => {
+        if (!sessionUserId || !isStaffRole(identityRole) || isPersonnelInactive(identityRole, personnelProfile)) {
+            return;
+        }
+        if (typeof window === 'undefined') return;
+
+        if ('requestIdleCallback' in window) {
+            const idleId = (window as any).requestIdleCallback(() =>
+                import('./utils/faceId.utils').then(m => m.loadFaceModels()).catch(() => {})
+            );
+            return () => {
+                if ('cancelIdleCallback' in window) (window as any).cancelIdleCallback(idleId);
+            };
+        }
+        const timerId = setTimeout(
+            () => import('./utils/faceId.utils').then(m => m.loadFaceModels()).catch(() => {}),
+            1500
+        );
+        return () => clearTimeout(timerId);
+    }, [sessionUserId, identityRole, personnelProfile]);
 
     useEffect(() => {
         if (!sessionUserId) {
@@ -175,7 +181,9 @@ function App() {
             <SplashScreen onComplete={() => {}} />
 
             {showLockScreen && (
-                <FaceLockScreen onUnlock={() => setIsAppLocked(false)} />
+                <Suspense fallback={null}>
+                    <FaceLockScreen onUnlock={() => setIsAppLocked(false)} />
+                </Suspense>
             )}
 
             <Router>

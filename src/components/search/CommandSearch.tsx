@@ -194,12 +194,8 @@ export default function CommandSearch({
 
         const q = query.trim().toLowerCase();
 
-        // Build a typed searchable pool (PASS 15F P1-6: tenant-scoped for Customer; personnel only for Ops roles)
-        const isCustomer = userRole === 'Customer';
-        const customerClientId = useStore.getState().clientId;
-        const visibleProjects = isCustomer
-            ? projects.filter(p => customerClientId && p.clientId === customerClientId)
-            : projects;
+        // Build a typed searchable pool (V6-PEND-032: internal five-role staff only; personnel only for Ops roles)
+        const visibleProjects = projects;
 
         const projectItems: SearchResult[] = visibleProjects.map(p => {
             const client = clients.find(c => c.id === p.clientId);

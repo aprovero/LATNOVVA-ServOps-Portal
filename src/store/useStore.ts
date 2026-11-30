@@ -11,8 +11,9 @@ import { checkRequiredClientRelease, recordReleaseTelemetry, ReleaseCheckStatus 
 import { getAppVersion, getReleaseId } from '../config/release';
 import { getAttendanceV2Engine, computeSelfieSha256 } from '../lib/attendanceV2/transport';
 import { attendanceV2Db } from '../lib/attendanceV2/db';
-import { AuthorizedRole, normalizeRole } from '../lib/roleAuth';
+import { AuthorizedRole, normalizeRole, canRequestOfflineLease } from '../lib/roleAuth';
 import { canBootstrapOfflineV2WithLease } from '../lib/attendanceV2/offlineBootstrap';
+import { resolveLocalAvatar } from '../lib/localAvatar';
 
 export type AttendanceWriteMode = 'UNKNOWN' | 'RESOLVING' | 'CANARY' | 'LEGACY' | 'ERROR' | 'V2';
 
@@ -1021,7 +1022,13 @@ export const useStore = create<AppState>()(
                     const thirtyDaysAgoStr = thirtyDaysAgo.toISOString().split('T')[0];
 
                     const currentRole = normalizeRole(get().userRole);
-                    const isCustomerUser = currentRole === 'Customer';
+                    if (!currentRole) {
+                        console.warn('[initDb] Blocked operational data load: caller has no active internal role.');
+                        return;
+                    }
+
+                    // V6-PEND-031: Initialize global scope templates strictly post-authorization
+                    get().initializeGlobalTemplates().catch(() => {});
 
                     const [
                         clientsRes,
@@ -1034,19 +1041,11 @@ export const useStore = create<AppState>()(
                     ] = await Promise.allSettled([
                         supabase.from('clients').select('*'),
                         supabase.from('projects').select('*'),
-                        isCustomerUser
-                            ? Promise.resolve({ data: null, error: null })
-                            : supabase.from('mx_personnel').select(PERSONNEL_LIGHTWEIGHT_COLUMNS),
-                        isCustomerUser
-                            ? Promise.resolve({ data: null, error: null })
-                            : supabase.from('mx_timesheets').select(TIMESHEET_LIGHTWEIGHT_COLUMNS).gte('date', thirtyDaysAgoStr).order('date', { ascending: false }),
-                        isCustomerUser
-                            ? Promise.resolve({ data: null, error: null })
-                            : supabase.from('mx_work_schedules').select('*'),
+                        supabase.from('mx_personnel').select(PERSONNEL_LIGHTWEIGHT_COLUMNS),
+                        supabase.from('mx_timesheets').select(TIMESHEET_LIGHTWEIGHT_COLUMNS).gte('date', thirtyDaysAgoStr).order('date', { ascending: false }),
+                        supabase.from('mx_work_schedules').select('*'),
                         supabase.from('platform_settings').select('*').eq('id', 'global').maybeSingle(),
-                        isCustomerUser
-                            ? Promise.resolve({ data: null, error: null })
-                            : supabase.from('attendance_shifts').select('*').gte('first_clock_in_at', thirtyDaysAgoStr).order('first_clock_in_at', { ascending: false })
+                        supabase.from('attendance_shifts').select('*').gte('first_clock_in_at', thirtyDaysAgoStr).order('first_clock_in_at', { ascending: false })
                     ]);
 
                     const clientsDB = clientsRes.status === 'fulfilled' ? clientsRes.value.data : null;
@@ -1062,87 +1061,72 @@ export const useStore = create<AppState>()(
                     // persisted local state when RLS blocks reads or the DB is empty.
                     set((state) => ({
                         ...state,
-                        clients: (() => {
-                            const mappedClients = clientsDB?.length
-                                ? clientsDB.map(c => ({
-                                    id: c.id,
-                                    name: c.name,
-                                    logo: c.logo || `https://ui-avatars.com/api/?name=${encodeURIComponent(c.name)}&background=2563EB&color=fff`
-                                }))
-                                : (isCustomerUser ? [] : state.clients);
-                            return isCustomerUser
-                                ? mappedClients.filter(c => state.clientId && c.id === state.clientId)
-                                : mappedClients;
-                        })(),
-                        projects: (() => {
-                            const mappedProjects = projectsDB?.length
-                                ? projectsDB.map(p => ({
-                                    id: p.id,
-                                    clientId: p.client_id,
-                                    name: p.name,
-                                    type: p.type,
-                                    status: p.status,
-                                    progress: p.progress,
-                                    location: p.location,
-                                    locationValidated: p.location_validated ?? true,
-                                    projectSize: p.project_size,
-                                    systemType: p.system_type,
-                                    codeName: p.code_name,
-                                    assignedPersonnel: p.assigned_personnel || [],
-                                    siteLeadIds: p.site_lead_ids || [],
-                                    hasNoDefinedScope: p.has_no_defined_scope || false,
-                                    disciplines: p.disciplines || [],
-                                    scopes: p.scopes || [],
-                                    subsidiary: p.subsidiary || 'MX',
-                                    subsidiaryMetadata: p.subsidiary_metadata || {},
-                                    defaultScheduleId: p.subsidiary_metadata?.defaultScheduleId || p.default_schedule_id || undefined,
-                                    geofenceRadius: p.subsidiary_metadata?.geofenceRadius ? Number(p.subsidiary_metadata.geofenceRadius) : (p.geofence_radius ? Number(p.geofence_radius) : undefined)
-                                }))
-                                : (isCustomerUser ? [] : state.projects);
-                            return isCustomerUser
-                                ? mappedProjects.filter(p => state.clientId && p.clientId === state.clientId)
-                                : mappedProjects;
-                        })(),
-                        personnel: (() => {
-                            const dbRecords = personnelDB?.length
-                                ? personnelDB.map((p: any) => ({
-                                    id: p.id,
-                                    name: p.name,
-                                    position: p.position,
-                                    appRole: p.app_role,
-                                    employeeNumber: p.employee_number,
-                                    status: p.status,
-                                    email: p.email,
-                                    phoneNumber: p.phone_number,
-                                    certifications: p.certifications || [],
-                                    supervisorId: p.supervisor_id,
-                                    managerId: p.manager_id,
-                                    clientId: p.client_id,
-                                    image: p.image,
-                                    faceDescriptor: p.faceDescriptor || (p as any).face_descriptor || undefined,
-                                    prevailingWage: p.prevailing_wage || false,
-                                    benchExempt: p.bench_exempt || false,
-                                    regularRate: p.regular_rate,
-                                    rainyDayRate: p.rainy_day_rate,
-                                    overtimeRate: p.overtime_rate,
-                                    mealAllowance: p.meal_allowance,
-                                    gasAllowance: p.gas_allowance,
-                                    truckAllowance: p.truck_allowance,
-                                    leadPay: p.lead_pay,
-                                    totalPerdiem: p.per_diem,
-                                    dbo: p.dbo,
-                                    emergencyContactName: p.emergency_contact_name,
-                                    emergencyContactPhone: p.emergency_contact_phone,
-                                    subsidiary: p.subsidiary || 'MX',
-                                    subsidiaryMetadata: p.subsidiary_metadata || {},
-                                    faceDescriptorVersion: (p.faceDescriptor || (p as any).face_descriptor) ? 6 : undefined
-                                }))
-                                : (isCustomerUser ? [] : state.personnel);
-
-                            return isCustomerUser ? [] : dbRecords;
-                        })(),
+                        clients: clientsDB?.length
+                            ? clientsDB.map(c => ({
+                                id: c.id,
+                                name: c.name,
+                                logo: resolveLocalAvatar(c.logo, c.name, '#2563EB')
+                            }))
+                            : state.clients,
+                        projects: projectsDB?.length
+                            ? projectsDB.map(p => ({
+                                id: p.id,
+                                clientId: p.client_id,
+                                name: p.name,
+                                type: p.type,
+                                status: p.status,
+                                progress: p.progress,
+                                location: p.location,
+                                locationValidated: p.location_validated ?? true,
+                                projectSize: p.project_size,
+                                systemType: p.system_type,
+                                codeName: p.code_name,
+                                assignedPersonnel: p.assigned_personnel || [],
+                                siteLeadIds: p.site_lead_ids || [],
+                                hasNoDefinedScope: p.has_no_defined_scope || false,
+                                disciplines: p.disciplines || [],
+                                scopes: p.scopes || [],
+                                subsidiary: p.subsidiary || 'MX',
+                                subsidiaryMetadata: p.subsidiary_metadata || {},
+                                defaultScheduleId: p.subsidiary_metadata?.defaultScheduleId || p.default_schedule_id || undefined,
+                                geofenceRadius: p.subsidiary_metadata?.geofenceRadius ? Number(p.subsidiary_metadata.geofenceRadius) : (p.geofence_radius ? Number(p.geofence_radius) : undefined)
+                            }))
+                            : state.projects,
+                        personnel: personnelDB?.length
+                            ? personnelDB.map((p: any) => ({
+                                id: p.id,
+                                name: p.name,
+                                position: p.position,
+                                appRole: p.app_role,
+                                employeeNumber: p.employee_number,
+                                status: p.status,
+                                email: p.email,
+                                phoneNumber: p.phone_number,
+                                certifications: p.certifications || [],
+                                supervisorId: p.supervisor_id,
+                                managerId: p.manager_id,
+                                clientId: p.client_id,
+                                image: p.image,
+                                faceDescriptor: p.faceDescriptor || (p as any).face_descriptor || undefined,
+                                prevailingWage: p.prevailing_wage || false,
+                                benchExempt: p.bench_exempt || false,
+                                regularRate: p.regular_rate,
+                                rainyDayRate: p.rainy_day_rate,
+                                overtimeRate: p.overtime_rate,
+                                mealAllowance: p.meal_allowance,
+                                gasAllowance: p.gas_allowance,
+                                truckAllowance: p.truck_allowance,
+                                leadPay: p.lead_pay,
+                                totalPerdiem: p.per_diem,
+                                dbo: p.dbo,
+                                emergencyContactName: p.emergency_contact_name,
+                                emergencyContactPhone: p.emergency_contact_phone,
+                                subsidiary: p.subsidiary || 'MX',
+                                subsidiaryMetadata: p.subsidiary_metadata || {},
+                                faceDescriptorVersion: (p.faceDescriptor || (p as any).face_descriptor) ? 6 : undefined
+                            }))
+                            : state.personnel,
                         timesheets: (() => {
-                            if (isCustomerUser) return [];
                             if (!timesheetsDB && !v2ShiftsDB) return state.timesheets;
                             const legacyMapped = (timesheetsDB || []).map((t: any) => ({
                                 id: t.id,
@@ -1295,10 +1279,24 @@ export const useStore = create<AppState>()(
                                 await mediaSync.syncAllPendingMedia();
                                 const pid = get().resolvePersonnelId();
                                 if (pid) {
+                                    const matchedPersonnel = get().personnel.find((p) => p.id === pid);
                                     const deviceId = typeof localStorage !== 'undefined'
                                         ? (localStorage.getItem('attendance_device_id') || 'DEV-WEB')
                                         : 'DEV-WEB';
                                     const existingLease = await attendanceV2Db.getLatestOfflineLeaseForPersonnel(pid);
+
+                                    // V6-PEND-029: Do not request or renew an offline lease for inactive personnel.
+                                    // If a cached lease exists locally, mark it revoked without deleting unsynchronized evidence.
+                                    if (!canRequestOfflineLease(get().userRole, matchedPersonnel)) {
+                                        if (existingLease && !existingLease.is_revoked) {
+                                            await attendanceV2Db.saveOfflineLease({
+                                                ...existingLease,
+                                                is_revoked: true,
+                                            });
+                                        }
+                                        return;
+                                    }
+
                                     const remainingMs = existingLease ? (Date.parse(existingLease.valid_until) - Date.now()) : 0;
                                     const needsRefresh =
                                         !existingLease ||
@@ -1921,7 +1919,7 @@ export const useStore = create<AppState>()(
                                 user_name: person.name || 'LATNOVVA Staff',
                                 user_role: person.appRole || 'Tech',
                                 user_password: '',
-                                user_client_id: person.appRole === 'Customer' ? (person.clientId || null) : null,
+                                user_client_id: null,
                                 user_subsidiary: sub
                             } as any);
                             if (newUid && person.id !== newUid) {
@@ -1993,7 +1991,7 @@ export const useStore = create<AppState>()(
                                     user_name: updates.name || currentPerson?.name || 'LATNOVVA Staff',
                                     user_role: targetRole || 'Tech',
                                     user_password: '',
-                                    user_client_id: targetRole === 'Customer' ? (updates.clientId || currentPerson?.clientId || null) : null,
+                                    user_client_id: null,
                                     user_subsidiary: targetSubsidiary
                                 } as any);
                                 if (newUid && id !== newUid) {
@@ -3074,9 +3072,13 @@ export const useStore = create<AppState>()(
                         return p;
                     })
                 })),
-            /** Fetches templates from Supabase and handles initial seeding if empty. */
+            /** Fetches templates from Supabase and handles initial seeding if empty (authorized internal staff only). */
             initializeGlobalTemplates: async () => {
-                const { userRole } = get();
+                const normalizedRole = normalizeRole(get().userRole);
+                if (!normalizedRole) {
+                    return;
+                }
+                const userRole = normalizedRole;
                 
                 try {
                     const scopeRes = await supabase.from('scope_templates').select('*');
