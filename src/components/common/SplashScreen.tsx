@@ -8,17 +8,19 @@ interface SplashScreenProps {
 
 const SplashScreen: React.FC<SplashScreenProps> = ({ onComplete }) => {
     const containerRef = useRef<HTMLDivElement>(null);
+    const onCompleteRef = useRef(onComplete);
+    onCompleteRef.current = onComplete;
     const [shouldShow, setShouldShow] = useState(false);
 
     useEffect(() => {
-        // Check session storage
+        // Check session storage once on mount (avoid re-running on inline callback identity changes)
         const hasShown = sessionStorage.getItem('latnovva_splash_shown');
         if (!hasShown) {
             setShouldShow(true);
         } else {
-            onComplete();
+            onCompleteRef.current();
         }
-    }, [onComplete]);
+    }, []);
 
     useGSAP(() => {
         if (!shouldShow) return;

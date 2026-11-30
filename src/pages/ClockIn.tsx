@@ -503,14 +503,14 @@ function BatchModeView({ gps, projects, personnel, timesheets, clockPunch: doPun
     const [lastBatch, setLastBatch] = useState<{ names: string[]; action: string; time: string } | null>(null);
     const [countdown, setCountdown] = useState(4);
 
-    const activeProjects = (() => {
+    const activeProjects = useMemo(() => {
         const filtered = projects.filter((p: any) => {
             const isStatusMatch = p.status === 'Active' || p.status === 'In Progress' || p.status === 'En proceso' || p.status === 'En procceso';
             const isSubMatch = (p.subsidiary === 'MX' || p.subsidiary === 'Mexico' || !p.subsidiary) && !p.name.toLowerCase().includes('test') && !p.name.toLowerCase().includes('prueba');
             return isStatusMatch && isSubMatch;
         });
         return filtered.length > 0 ? filtered : projects.filter((p: any) => p.status !== 'Completed');
-    })();
+    }, [projects]);
 
     // Auto-select supervisor's project when projects load or change
     useEffect(() => {
@@ -1806,20 +1806,30 @@ function IndividualModeView({ personnelId, gps, projects, timesheets, clockPunch
 export default function ClockIn() {
     const { userId, userRole, projects, personnel, timesheets, clockPunch, refreshAttendance, platformSettings, initDb, attendanceWriteMode, checkAttendanceWriteMode } = useStore();
 
-    // Auto re-resolve attendance routing mode if previously unresolved/errored once userId is authenticated
+    // Auto-resolve attendance routing mode ONCE per authenticated user when still UNKNOWN.
+    // Never auto-loop on 'ERROR' (prevents infinite RESOLVING <-> ERROR re-render/network loop;
+    // users have an explicit manual "Reintentar" button when isRoutingError is true).
+    const autoResolvedRoutingForUserRef = useRef<string | null>(null);
     useEffect(() => {
-        if (userId && (attendanceWriteMode === 'UNKNOWN' || attendanceWriteMode === 'ERROR')) {
+        if (!userId) {
+            autoResolvedRoutingForUserRef.current = null;
+            return;
+        }
+        if (attendanceWriteMode === 'UNKNOWN' && autoResolvedRoutingForUserRef.current !== userId) {
+            autoResolvedRoutingForUserRef.current = userId;
             checkAttendanceWriteMode().catch(() => {});
         }
     }, [userId, attendanceWriteMode, checkAttendanceWriteMode]);
 
+    const didDirectProjectSafeguardRef = useRef(false);
     useEffect(() => {
         if (personnel.length === 0 || projects.length === 0) {
             console.log('[ClockIn] Personnel or projects empty, triggering initDb...');
             initDb();
         }
-        // Direct project fetch safeguard to guarantee project dropdown populates immediately
-        if (projects.length === 0) {
+        // Direct project fetch safeguard to guarantee project dropdown populates immediately (run at most once)
+        if (projects.length === 0 && !didDirectProjectSafeguardRef.current) {
+            didDirectProjectSafeguardRef.current = true;
             const activeSub = useStore.getState().activeSubsidiary || 'MX';
             import('../lib/supabase').then(({ supabase }) => {
                 supabase.from('projects').select('*').eq('subsidiary', activeSub).then(({ data }) => {

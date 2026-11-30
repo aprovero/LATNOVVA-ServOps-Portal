@@ -1241,6 +1241,9 @@ export const useStore = create<AppState>()(
             normalizedAttendanceEnabled: false,
 
             checkAttendanceWriteMode: async () => {
+                if (get().attendanceWriteMode === 'RESOLVING') {
+                    return get().normalizedAttendanceEnabled;
+                }
                 set({ attendanceWriteMode: 'RESOLVING' });
                 try {
                     // PASS 13I-0: Check Attendance V2 Authoritative Control State
