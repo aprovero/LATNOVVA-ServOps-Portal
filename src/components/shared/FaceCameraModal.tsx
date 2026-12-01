@@ -49,6 +49,7 @@ export default function FaceCameraModal({
   useEffect(() => {
     if (isOpen) {
       setShowBypassView(false);
+      setCustomReason('');
       autoSnapTriggeredRef.current = false;
       centeredCountRef.current = 0;
       setIsFaceCentered(false);
@@ -274,16 +275,23 @@ export default function FaceCameraModal({
                 </label>
               ))}
 
-              {bypassReason === 'Otro motivo' && (
-                <input
-                  type="text"
-                  placeholder={t('attendance.face_camera.bypass_custom_placeholder', 'Escribe el motivo brevemente...')}
+              <div className="space-y-1 pt-1">
+                <label className="text-[11px] font-bold text-gray-600 uppercase tracking-wider block">
+                  Explicación del motivo <span className="text-amber-600">(Obligatorio)</span>
+                </label>
+                <textarea
+                  rows={2}
+                  placeholder={t('attendance.face_camera.bypass_custom_placeholder', 'Explica brevemente qué ocurrió con el reconocimiento facial...')}
                   value={customReason}
                   onChange={e => setCustomReason(e.target.value)}
-                  className="w-full text-xs p-2.5 rounded-xl border border-gray-200 focus:ring-2 focus:ring-brand-teal outline-none mt-1"
-                  autoFocus
+                  className="w-full text-xs p-2.5 rounded-xl border border-gray-200 focus:ring-2 focus:ring-brand-teal outline-none resize-none"
                 />
-              )}
+                {customReason.trim().length < 5 && (
+                  <p className="text-[11px] text-amber-700">
+                    Escribe al menos 5 caracteres para continuar.
+                  </p>
+                )}
+              </div>
             </div>
 
             <div className="flex items-center gap-3 mt-3">
@@ -295,11 +303,12 @@ export default function FaceCameraModal({
                 {t('attendance.face_camera.back_to_camera', 'Volver a la cámara')}
               </Button>
               <Button
-                className="flex-1 h-11 bg-amber-600 hover:bg-amber-700 text-white rounded-xl text-xs font-bold shadow-sm"
+                disabled={customReason.trim().length < 5}
+                className="flex-1 h-11 bg-amber-600 hover:bg-amber-700 disabled:opacity-40 disabled:cursor-not-allowed text-white rounded-xl text-xs font-bold shadow-sm"
                 onClick={() => {
-                  const finalReason = bypassReason === 'Otro motivo' && customReason.trim()
-                    ? customReason.trim()
-                    : bypassReason;
+                  const explanation = customReason.trim();
+                  if (explanation.length < 5) return;
+                  const finalReason = `${bypassReason}: ${explanation}`;
                   stopCamera();
                   if (onBypass) {
                     onBypass(finalReason);

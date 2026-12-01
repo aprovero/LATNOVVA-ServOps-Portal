@@ -294,8 +294,13 @@ function ManualAdjustModal({ punchType, onConfirm, onCancel }: {
                 </div>
                 <div className="flex gap-3">
                     <button onClick={onCancel} className="flex-1 py-3 rounded-xl border text-sm font-semibold text-gray-600 hover:bg-gray-50">{t('common.cancel')}</button>
-                    <button onClick={() => note.trim() ? onConfirm(time, note) : alert(t('common.error'))}
-                        className="flex-1 py-3 rounded-xl bg-amber-500 text-white text-sm font-bold">{t('attendance.manual.submit')}</button>
+                    <button
+                        disabled={note.trim().length < 5}
+                        onClick={() => note.trim().length >= 5 ? onConfirm(time, note.trim()) : alert('Debes escribir un motivo (mínimo 5 caracteres).')}
+                        className="flex-1 py-3 rounded-xl bg-amber-500 disabled:opacity-40 disabled:cursor-not-allowed text-white text-sm font-bold"
+                    >
+                        {t('attendance.manual.submit')}
+                    </button>
                 </div>
             </div>
         </div>
@@ -342,7 +347,12 @@ function ForgottenClockOutModal({ timesheet, onConfirm, onCancel }: {
             return;
         }
 
-        onConfirm(reportedTime, comment);
+        if (comment.trim().length < 5) {
+            setErrorMsg('Debes escribir una breve explicación del motivo (mínimo 5 caracteres).');
+            return;
+        }
+
+        onConfirm(reportedTime, comment.trim());
     };
 
     return (
@@ -393,7 +403,7 @@ function ForgottenClockOutModal({ timesheet, onConfirm, onCancel }: {
 
                     <div>
                         <label className="text-xs font-semibold text-gray-500 uppercase tracking-wide mb-1 block">
-                            Motivo / Observaciones (Opcional)
+                            Motivo / Observaciones <span className="text-purple-700">(Obligatorio)</span>
                         </label>
                         <textarea
                             value={comment}
@@ -402,6 +412,11 @@ function ForgottenClockOutModal({ timesheet, onConfirm, onCancel }: {
                             rows={2}
                             className="w-full border border-gray-200 rounded-xl px-4 py-3 text-sm resize-none focus:ring-2 focus:ring-purple-400 outline-none"
                         />
+                        {comment.trim().length < 5 && (
+                            <p className="text-[11px] text-purple-700 mt-1">
+                                Escribe al menos 5 caracteres explicando el motivo.
+                            </p>
+                        )}
                     </div>
                 </div>
 
@@ -410,8 +425,9 @@ function ForgottenClockOutModal({ timesheet, onConfirm, onCancel }: {
                         {t('common.cancel')}
                     </button>
                     <button
+                        disabled={comment.trim().length < 5}
                         onClick={handleSubmit}
-                        className="flex-1 py-3 rounded-xl bg-purple-600 hover:bg-purple-700 text-white text-sm font-bold shadow transition-colors"
+                        className="flex-1 py-3 rounded-xl bg-purple-600 hover:bg-purple-700 disabled:opacity-40 disabled:cursor-not-allowed text-white text-sm font-bold shadow transition-colors"
                     >
                         Confirmar Salida (8.0h Máx)
                     </button>
