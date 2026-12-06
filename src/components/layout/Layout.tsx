@@ -13,6 +13,7 @@ import { NotificationStatus } from '../NotificationStatus';
 import { LocationStatus } from '../LocationStatus';
 import { FaceIdStatus } from '../FaceIdStatus';
 import SurveyModal from '../shared/SurveyModal';
+import FaceIdEnrollPrompt from '../shared/FaceIdEnrollPrompt';
 
 import CommandSearch from '../search/CommandSearch';
 import { Input } from '../ui/input';
@@ -1456,6 +1457,7 @@ export default function Layout() {
                 </DialogContent>
             </Dialog>
             <SurveyModal forceOpen={isSurveyForceOpen} onCloseForce={() => setIsSurveyForceOpen(false)} />
+            <FaceIdEnrollPrompt />
         </div>
     );
 }

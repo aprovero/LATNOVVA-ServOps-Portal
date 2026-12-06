@@ -161,10 +161,6 @@ export const Login: React.FC = () => {
     };
 
     const handlePromptNo = () => {
-        const email = session?.user?.email;
-        if (email) {
-            localStorage.setItem(`face_id_rejected_${email}`, 'true');
-        }
         setShowFaceIdPrompt(false);
         navigate('/', { replace: true });
     };
