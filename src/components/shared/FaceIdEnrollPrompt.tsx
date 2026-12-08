@@ -55,52 +55,68 @@ export default function FaceIdEnrollPrompt() {
     const [capturedImage, setCapturedImage] = useState<string | null>(null);
     const [isSaving, setIsSaving] = useState(false);
 
-    const checkedBypassForUserRef = useRef<string | null>(null);
+    const checkedBypassKeyRef = useRef<string | null>(null);
+
+    // Derive stable primitive identity & enrollment fields so background `personnel` array refreshes
+    // from initDb() do NOT cancel the in-flight attendance_events bypass check.
+    const userEmail = (user?.email || '').toLowerCase();
+    const resolvedId = session && user && personnel.length > 0 ? useStore.getState().resolvePersonnelId() : null;
+    const currentPerson = session && user && personnel.length > 0
+        ? personnel.find(
+            p => p.id === resolvedId || p.id === user.id || (p.email && p.email.toLowerCase() === userEmail)
+        ) ?? null
+        : null;
+
+    const personId = currentPerson?.id ?? null;
+    const personForceReenroll = currentPerson?.subsidiaryMetadata?.forceFaceReenroll === true;
+    const personFaceEnrolledAt = (currentPerson?.subsidiaryMetadata?.faceEnrolledAt as string | undefined) || null;
+    const hasEnrolledFace = (() => {
+        if (!currentPerson) return false;
+        if (parseDescriptor(currentPerson.faceDescriptor)) return true;
+        try {
+            if (parseDescriptor(localStorage.getItem('cached_user_descriptor'))) return true;
+        } catch {}
+        return false;
+    })();
 
     useEffect(() => {
-        if (!session || !user || !enableFacialId || personnel.length === 0) return;
+        if (!session || !user || !enableFacialId || !personId) return;
         if (!userRole || !STAFF_ROLES.has(userRole)) return;
 
-        const userEmail = (user.email || '').toLowerCase();
-        const resolvedId = useStore.getState().resolvePersonnelId();
-        const person = personnel.find(
-            p => p.id === resolvedId || p.id === user.id || (p.email && p.email.toLowerCase() === userEmail)
-        );
-        if (!person) return;
-
-        const meta: Record<string, any> = person.subsidiaryMetadata || {};
-        const dbDescriptor = parseDescriptor(person.faceDescriptor);
-        let cachedDescriptor: number[] | null = null;
-        try {
-            cachedDescriptor = parseDescriptor(localStorage.getItem('cached_user_descriptor'));
-        } catch {}
-
         // 1. Manual HR/Manager force re-enroll flag
-        if (meta.forceFaceReenroll === true) {
-            setTargetPersonnelId(person.id);
+        if (personForceReenroll) {
+            setTargetPersonnelId(personId);
             setPromptMode('forced_reenroll');
             setStep('prompt');
             return;
         }
 
         // 2. Unenrolled user -> show once per browser session (never permanently dismissed)
-        if (!dbDescriptor && !cachedDescriptor) {
-            const sessionKey = `face_id_enroll_prompted_${person.id}`;
+        if (!hasEnrolledFace) {
+            const sessionKey = `face_id_enroll_prompted_${personId}`;
             try {
                 if (sessionStorage.getItem(sessionKey) === 'true') {
                     return;
                 }
                 sessionStorage.setItem(sessionKey, 'true');
             } catch {}
-            setTargetPersonnelId(person.id);
+            setTargetPersonnelId(personId);
             setPromptMode('unenrolled');
             setStep('prompt');
             return;
         }
 
         // 3. Enrolled user -> check recent Face ID bypasses (last 7 days, strictly after last faceEnrolledAt)
-        if (checkedBypassForUserRef.current === person.id) return;
-        checkedBypassForUserRef.current = person.id;
+        const localEnrolledAt = (() => {
+            try { return localStorage.getItem(`face_enrolled_at_${personId}`); } catch { return null; }
+        })();
+        const effectiveEnrolledAt =
+            personFaceEnrolledAt && localEnrolledAt
+                ? (personFaceEnrolledAt > localEnrolledAt ? personFaceEnrolledAt : localEnrolledAt)
+                : (personFaceEnrolledAt || localEnrolledAt);
+
+        const checkKey = `${personId}|${effectiveEnrolledAt || 'none'}`;
+        if (checkedBypassKeyRef.current === checkKey) return;
 
         if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
 
@@ -108,7 +124,7 @@ export default function FaceIdEnrollPrompt() {
         (async () => {
             try {
                 const lookbackDate = new Date(Date.now() - BYPASS_LOOKBACK_DAYS * 24 * 3600 * 1000);
-                const enrolledAtDate = meta.faceEnrolledAt ? new Date(meta.faceEnrolledAt) : null;
+                const enrolledAtDate = effectiveEnrolledAt ? new Date(effectiveEnrolledAt) : null;
                 const sinceDate =
                     enrolledAtDate && !Number.isNaN(enrolledAtDate.getTime()) && enrolledAtDate > lookbackDate
                         ? enrolledAtDate
@@ -116,28 +132,35 @@ export default function FaceIdEnrollPrompt() {
 
                 const { data, error } = await (supabase.from('attendance_events') as any)
                     .select('event_id, server_received_at')
-                    .eq('personnel_id', person.id)
+                    .eq('personnel_id', personId)
                     .eq('face_verified', false)
                     .gte('server_received_at', sinceDate.toISOString())
                     .limit(10);
 
-                if (cancelled || error || !Array.isArray(data)) return;
+                if (cancelled) return;
+                if (error || !Array.isArray(data)) {
+                    console.warn('[FaceIdEnrollPrompt] Bypass check warning:', error?.message);
+                    return;
+                }
+
+                // Mark checked ONLY after a real, non-cancelled response
+                checkedBypassKeyRef.current = checkKey;
 
                 if (data.length >= BYPASS_REENROLL_THRESHOLD) {
                     setRecentBypassCount(data.length);
-                    setTargetPersonnelId(person.id);
+                    setTargetPersonnelId(personId);
                     setPromptMode('forced_reenroll');
                     setStep('prompt');
                 }
-            } catch {
-                // Non-fatal
+            } catch (err) {
+                console.warn('[FaceIdEnrollPrompt] Bypass check exception:', err);
             }
         })();
 
         return () => {
             cancelled = true;
         };
-    }, [session, user, enableFacialId, personnel, userRole]);
+    }, [session?.user?.id, enableFacialId, personId, personForceReenroll, personFaceEnrolledAt, hasEnrolledFace, userRole]);
 
     const isForced = promptMode === 'forced_reenroll';
     const isDialogVisible = promptMode !== 'none' && (step === 'prompt' || step === 'verify_intro' || step === 'done');
@@ -169,15 +192,17 @@ export default function FaceIdEnrollPrompt() {
         const finalDescriptor = averageDescriptors(capturedDescriptor, descriptor);
         const finalImage = capturedImage || image;
 
+        const enrolledAtIso = new Date().toISOString();
         try {
             localStorage.setItem('cached_user_descriptor', JSON.stringify(finalDescriptor));
+            localStorage.setItem(`face_enrolled_at_${targetPersonnelId}`, enrolledAtIso);
         } catch {}
 
         try {
             const currentPerson = useStore.getState().personnel.find(p => p.id === targetPersonnelId);
             const updatedMetadata = {
                 ...(currentPerson?.subsidiaryMetadata || {}),
-                faceEnrolledAt: new Date().toISOString(),
+                faceEnrolledAt: enrolledAtIso,
                 forceFaceReenroll: false,
             };
 
