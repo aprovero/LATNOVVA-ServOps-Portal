@@ -704,6 +704,10 @@ function BatchModeView({ gps, projects, personnel, timesheets, clockPunch: doPun
         const currentEmail = (useStore.getState().userEmail || '').toLowerCase();
         const currentUserId = (useStore.getState().userId || '');
         const supervisorProfile = personnel.find(p => p.id === supervisorId || (p.email && p.email.toLowerCase() === currentEmail) || p.id === currentUserId);
+        if (supervisorProfile?.subsidiaryMetadata?.faceIdExempt === true) {
+            commitBatch(sigBlob, { faceVerified: false, faceBypassReason: 'EXEMPT_ACCOUNT' });
+            return;
+        }
         
         let cachedDesc: number[] | null = null;
         try {
@@ -1242,6 +1246,10 @@ function IndividualModeView({ personnelId, gps, projects, timesheets, clockPunch
         const currentEmail = (useStore.getState().userEmail || '').toLowerCase();
         const currentUserId = (useStore.getState().userId || '');
         const myProfile = personnel.find(p => p.id === personnelId || (p.email && p.email.toLowerCase() === currentEmail) || (p.id === currentUserId));
+        if (myProfile?.subsidiaryMetadata?.faceIdExempt === true) {
+            await executePunch(type, overrideTime, note, { faceVerified: false, faceBypassReason: 'EXEMPT_ACCOUNT' });
+            return;
+        }
         
         let cachedDescriptor: number[] | null = null;
         try {

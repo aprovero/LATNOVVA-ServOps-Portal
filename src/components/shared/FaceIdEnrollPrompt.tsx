@@ -68,6 +68,7 @@ export default function FaceIdEnrollPrompt() {
         : null;
 
     const personId = currentPerson?.id ?? null;
+    const personFaceIdExempt = currentPerson?.subsidiaryMetadata?.faceIdExempt === true;
     const personForceReenroll = currentPerson?.subsidiaryMetadata?.forceFaceReenroll === true;
     const personFaceEnrolledAt = (currentPerson?.subsidiaryMetadata?.faceEnrolledAt as string | undefined) || null;
     const hasEnrolledFace = (() => {
@@ -82,6 +83,12 @@ export default function FaceIdEnrollPrompt() {
     useEffect(() => {
         if (!session || !user || !enableFacialId || !personId) return;
         if (!userRole || !STAFF_ROLES.has(userRole)) return;
+
+        // 0. Per-user Face ID exemption (never prompt or block exempt accounts)
+        if (personFaceIdExempt) {
+            setPromptMode('none');
+            return;
+        }
 
         // 1. Manual HR/Manager force re-enroll flag
         if (personForceReenroll) {
@@ -160,7 +167,7 @@ export default function FaceIdEnrollPrompt() {
         return () => {
             cancelled = true;
         };
-    }, [session?.user?.id, enableFacialId, personId, personForceReenroll, personFaceEnrolledAt, hasEnrolledFace, userRole]);
+    }, [session?.user?.id, enableFacialId, personId, personFaceIdExempt, personForceReenroll, personFaceEnrolledAt, hasEnrolledFace, userRole]);
 
     const isForced = promptMode === 'forced_reenroll';
     const isDialogVisible = promptMode !== 'none' && (step === 'prompt' || step === 'verify_intro' || step === 'done');
